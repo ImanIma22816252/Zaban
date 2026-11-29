@@ -1,18 +1,69 @@
 
-name: Build Zabanyar APK
+name: Build Zabanyar APK v10
 
-on: [push, workflow_dispatch]
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'zabanyar_android_apk_build_package.zip'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Download source
         uses: actions/checkout@v4
 
-      - name: Extract project
-        run: unzip -o zabanyar-v9-android-source.zip
+      - name: Extract Android package
+        run: |
+          mkdir -p android-build
+          unzip -o zabanyar_android_apk_build_package.zip -d android-build
+
+      - name: Prepare Fox App Icon
+        run: |
+          python -m pip install pillow
+          python - <<'PY'
+          import re, base64, io, os, xml.etree.ElementTree as ET
+          from PIL import Image, ImageOps
+
+          with open("index.html", encoding="utf-8") as f:
+              html = f.read()
+
+          match = re.search(r'const FOX=`data:image/[^;]+;base64,([^`]+)`', html)
+          if not match:
+              raise SystemExit("Fox image not found in version 10")
+
+          img = Image.open(io.BytesIO(base64.b64decode(match.group(1)))).convert("RGBA")
+          img = ImageOps.fit(img, (512, 512), method=Image.Resampling.LANCZOS)
+
+          sizes = {
+              "mdpi": 48,
+              "hdpi": 72,
+              "xhdpi": 96,
+              "xxhdpi": 144,
+              "xxxhdpi": 192
+          }
+
+          for density, size in sizes.items():
+              folder = f"android-build/android/app/src/main/res/mipmap-{density}"
+              os.makedirs(folder, exist_ok=True)
+              img.resize((size, size), Image.Resampling.LANCZOS).save(
+                  f"{folder}/ic_launcher.png"
+              )
+
+          manifest = "android-build/android/app/src/main/AndroidManifest.xml"
+          tree = ET.parse(manifest)
+          root = tree.getroot()
+          ns = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ns)
+          app = root.find("application")
+          app.set(f"{{{ns}}}icon", "@mipmap/ic_launcher")
+          app.set(f"{{{ns}}}roundIcon", "@mipmap/ic_launcher")
+          tree.write(manifest, encoding="utf-8", xml_declaration=True)
+          PY
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -25,12 +76,12 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
-        run: gradle -p zabanyar_android_v9_package assembleDebug
+      - name: Build Version 10 APK
+        run: gradle -p android-build/android assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Zabanyar-Android-APK
-          path: zabanyar_android_v9_package/app/build/outputs/apk/debug/app-debug.apk
+          name: Zabanyar-v10-Fox-APK
+          path: android-build/android/app/build/outputs/apk/debug/app-debug.apk
           
